@@ -6,3 +6,4 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 
 project(rust_bluetooth)
 rust_cargo_application()
+target_sources(app PRIVATE src/gatt_bridge.c)
