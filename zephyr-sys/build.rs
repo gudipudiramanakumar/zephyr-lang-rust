@@ -102,6 +102,11 @@ fn main() -> anyhow::Result<()> {
         .allowlist_function("SEGGER.*")
         // Bluetooth
         .allowlist_item_if("CONFIG_BT_.*", || options.contains("CONFIG_BT"))
+        .allowlist_item_if("BT_ID_DEFAULT", || options.contains("CONFIG_BT"))
+        .allowlist_item_if("BT_DATA_.*", || options.contains("CONFIG_BT"))
+        .allowlist_item_if("BT_LE_AD_.*", || options.contains("CONFIG_BT"))
+        .allowlist_item_if("BT_LE_ADV_OPT_.*", || options.contains("CONFIG_BT"))
+        .allowlist_item_if("BT_GAP_ADV_FAST_INT_.*", || options.contains("CONFIG_BT"))
         .allowlist_function_if("bt_.*", || options.contains("CONFIG_BT"))
         // GPIO
         .allowlist_item_if("CONFIG_GPIO_.*", || options.contains("CONFIG_GPIO"))

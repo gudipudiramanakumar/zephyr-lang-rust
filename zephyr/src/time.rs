@@ -28,12 +28,6 @@ use zephyr_sys::{k_ticks_t, k_timeout_t, k_uptime_ticks};
 
 use core::fmt::Debug;
 
-// The system ticks, is mostly a constant, but there are some boards that use a dynamic tick
-// frequency, and thus need to read this at runtime.
-#[cfg(CONFIG_TIMER_READS_ITS_FREQUENCY_AT_RUNTIME)]
-compile_error!("Rust does not (yet) support dynamic frequency timer");
-
-// Given the above not defined, the system time base comes from a kconfig.
 /// The system time base.  The system clock has this many ticks per second.
 pub const SYS_FREQUENCY: u32 = crate::kconfig::CONFIG_SYS_CLOCK_TICKS_PER_SEC as u32;
 

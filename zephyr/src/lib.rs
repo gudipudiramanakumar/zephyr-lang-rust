@@ -69,6 +69,8 @@
 #![deny(missing_docs)]
 
 pub mod align;
+#[cfg(CONFIG_BT)]
+pub mod bluetooth;
 pub mod device;
 pub mod embassy;
 pub mod error;

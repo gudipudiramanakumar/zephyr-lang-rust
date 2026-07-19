@@ -1,0 +1,11 @@
+sample:
+  description: Bluetooth LE advertising, but in Rust
+  name: rust bluetooth advertiser
+common:
+  build_only: true
+  tags: rust bluetooth
+  filter: CONFIG_RUST_SUPPORTED and CONFIG_BT
+tests:
+  sample.rust.bluetooth:
+    integration_platforms:
+      - nrf5340dk/nrf5340/cpuapp

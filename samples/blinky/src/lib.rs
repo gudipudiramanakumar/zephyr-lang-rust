@@ -12,6 +12,8 @@ use log::warn;
 
 #[no_mangle]
 extern "C" fn rust_main() {
+    // SAFETY: `rust_main` is the single startup entrypoint, so the logger is
+    // initialized before any concurrent Rust code can run.
     unsafe {
         zephyr::set_logger().unwrap();
     }
@@ -29,14 +31,16 @@ fn do_blink() {
     warn!("Inside of blinky");
 
     let mut led0 = zephyr::devicetree::aliases::led0::get_instance().unwrap();
+    let duration = Duration::millis_at_least(500);
 
     if !led0.is_ready() {
         warn!("LED is not ready");
-        loop {}
+        loop {
+            sleep(duration);
+        }
     }
 
     led0.configure(ZR_GPIO_OUTPUT_ACTIVE);
-    let duration = Duration::millis_at_least(500);
     loop {
         led0.toggle_pin();
         sleep(duration);
@@ -46,5 +50,7 @@ fn do_blink() {
 #[cfg(not(dt = "aliases::led0"))]
 fn do_blink() {
     warn!("No leds configured");
-    loop {}
+    loop {
+        zephyr::time::sleep(zephyr::time::Duration::millis_at_least(1000));
+    }
 }
