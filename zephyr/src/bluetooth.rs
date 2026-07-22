@@ -8,8 +8,14 @@
 
 use core::{cell::UnsafeCell, mem::MaybeUninit};
 
-use crate::sync::{atomic::{AtomicBool, Ordering}, SpinMutex};
+use crate::sync::{
+    atomic::{AtomicBool, Ordering},
+    SpinMutex,
+};
 use crate::{error, raw, Result};
+
+#[cfg(feature = "bt-hci")]
+pub mod hci_raw;
 
 // Bindgen does not currently surface these enum values as Rust constants, but
 // `bt_le_adv_param.options` still expects the Zephyr bit layout from

@@ -29,7 +29,7 @@ extern int errno;
  * #if directives that reference CONFIG_SRAM_BASE_ADDRESS, which on some
  * boards expands via __UINT32_C(...). These underscored variants are normally
  * provided by the compiler as predefines so that Zephyr's minimal libc
- * <stdint.h> (which only redirects UINT32_C → __UINT32_C for GCC/clang) works.
+ * <stdint.h> (which only redirects UINT32_C â†’ __UINT32_C for GCC/clang) works.
  * Ubuntu's libclang-15 as used by bindgen does not surface those predefines,
  * so we define them ourselves with #ifndef guards in case a future toolchain
  * supplies them.
@@ -85,11 +85,18 @@ extern int errno;
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/uart.h>
 
+/* HCI RAW disables the Zephyr host, so this host-only Kconfig value is not
+ * generated. GATT declarations still reference it while bindgen walks headers. */
+#ifndef CONFIG_BT_MAX_PAIRED
+#define CONFIG_BT_MAX_PAIRED 0
+#endif
 #include <zephyr/bluetooth/assigned_numbers.h>
 #include <zephyr/bluetooth/att.h>
 #include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/bluetooth/buf.h>
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/gatt.h>
+#include <zephyr/bluetooth/hci_raw.h>
 #include <zephyr/bluetooth/uuid.h>
 #include <zephyr/drivers/flash.h>
 #include <zephyr/logging/log.h>
@@ -144,4 +151,14 @@ static inline int zr_irq_lock(void) {
 
 static inline void zr_irq_unlock(int key) {
 	irq_unlock(key);
+}
+
+/* k_fifo_init() is a macro, so expose it to Rust through bindgen's static
+ * wrapper mechanism. This does not add a project C source file. */
+static inline void zr_hci_raw_fifo_init(struct k_fifo *fifo) {
+	k_fifo_init(fifo);
+}
+
+static inline void *zr_hci_raw_fifo_get(struct k_fifo *fifo, k_timeout_t timeout) {
+	return k_fifo_get(fifo, timeout);
 }

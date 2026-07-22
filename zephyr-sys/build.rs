@@ -111,6 +111,7 @@ fn main() -> anyhow::Result<()> {
         .allowlist_item_if("BT_GAP_ADV_FAST_INT_.*", || options.contains("CONFIG_BT"))
         .allowlist_item_if("BT_UUID_.*", || options.contains("CONFIG_BT"))
         .allowlist_function_if("bt_.*", || options.contains("CONFIG_BT"))
+        .allowlist_function_if("net_buf_.*", || options.contains("CONFIG_BT"))
         .allowlist_item_if("bt_gatt_.*", || options.contains("CONFIG_BT"))
         .allowlist_item_if("bt_uuid.*", || options.contains("CONFIG_BT"))
         // GPIO
