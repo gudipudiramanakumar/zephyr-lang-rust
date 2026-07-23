@@ -1,0 +1,26 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "rustapp"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+bt-hci = "0.9"
+embassy-futures = "0.1"
+embassy-sync = "0.8"
+embassy-time = "0.5"
+heapless = "0.9"
+log = "0.4"
+static_cell = "2.1"
+trouble-host = { version = "0.7", default-features = false, features = ["peripheral", "gatt", "derive", "default-packet-pool", "log"] }
+zephyr = { version = "0.1.0", features = ["bt-hci-async", "executor-zephyr"] }
+
+[dependencies.embassy-executor]
+version = "0.7"
+features = ["task-arena-size-4096"]

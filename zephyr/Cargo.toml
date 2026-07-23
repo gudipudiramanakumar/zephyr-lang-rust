@@ -27,6 +27,8 @@ log = "0.4.22"
 arrayvec = { version = "0.7.6", default-features = false }
 bt-hci = { version = "0.9", optional = true }
 embedded-io = { version = "0.7.1", optional = true }
+embassy-sync-08 = { package = "embassy-sync", version = "0.8", optional = true }
+embassy-futures = { version = "0.1", optional = true }
 
 [dependencies.fugit]
 version = "0.3.7"
@@ -97,4 +99,12 @@ async-drivers = [
 bt-hci = [
   "dep:bt-hci",
   "dep:embedded-io",
+]
+
+# Adds the async transport contract and a polling RAW FIFO forwarder for
+# Rust-hosted Bluetooth stacks such as trouble-host.
+bt-hci-async = [
+  "bt-hci",
+  "dep:embassy-sync-08",
+  "dep:embassy-futures",
 ]

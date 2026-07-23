@@ -1,0 +1,7 @@
+sample:
+  description: Rust trouble-host BLE peripheral over Zephyr HCI RAW
+  name: rust trouble peripheral
+common:
+  build_only: true
+  tags: rust bluetooth hci trouble
+  filter: CONFIG_RUST_SUPPORTED and CONFIG_BT
