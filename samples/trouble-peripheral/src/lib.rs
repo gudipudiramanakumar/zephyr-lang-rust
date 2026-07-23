@@ -123,7 +123,9 @@ async fn main() {
     let mut rx_thread = HCI_RX_THREAD
         .init_once(HCI_RX_STACK.init_once(()).unwrap())
         .unwrap();
-    rx_thread.set_priority(5);
+    // Keep the FIFO producer below the Embassy executor. When the bounded
+    // channel fills, its yield lets the executor consume queued HCI packets.
+    rx_thread.set_priority(7);
     // SAFETY: this fixed entrypoint uses only HciRawTransport's process-wide
     // static RAW channel, which has been enabled immediately above.
     unsafe {

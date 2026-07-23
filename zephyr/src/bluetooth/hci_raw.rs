@@ -20,7 +20,10 @@ use bt_hci::{ControllerToHostPacket, FromHciBytes, HostToControllerPacket, Packe
 use embedded_io::{ErrorKind, ErrorType};
 
 #[cfg(feature = "bt-hci-async")]
-use embassy_sync_08::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
+use embassy_sync_08::{
+    blocking_mutex::raw::CriticalSectionRawMutex,
+    channel::{Channel, TrySendError},
+};
 #[cfg(feature = "bt-hci-async")]
 use embassy_futures::yield_now;
 
@@ -103,7 +106,7 @@ static RAW_ENABLED: AtomicBool = AtomicBool::new(false);
 static TRANSPORT: HciRawTransport = HciRawTransport { _private: () };
 
 #[cfg(feature = "bt-hci-async")]
-static RX_PACKETS: Channel<CriticalSectionRawMutex, RawPacket, 4> = Channel::new();
+static RX_PACKETS: Channel<CriticalSectionRawMutex, RawPacket, 8> = Channel::new();
 
 #[cfg(feature = "bt-hci-async")]
 #[derive(Clone, Copy)]
@@ -191,7 +194,20 @@ impl HciRawTransport {
                 Ok(len) => {
                     packet.len = len;
                     crate::printkln!("rust hci-raw: queued controller packet ({} bytes)", len);
-                    let _ = RX_PACKETS.try_send(packet);
+                    // Do not silently discard controller packets when the
+                    // async host is briefly busy. Hold this packet and yield
+                    // until the executor drains a channel slot.
+                    loop {
+                        match RX_PACKETS.try_send(packet) {
+                            Ok(()) => break,
+                            Err(TrySendError::Full(returned)) => {
+                                packet = returned;
+                                // SAFETY: this runs on a dedicated
+                                // preemptible Zephyr thread.
+                                unsafe { raw::k_yield() };
+                            }
+                        }
+                    }
                 }
                 Err(error) => crate::printkln!("rust hci-raw: RX error: {:?}", error),
             }
