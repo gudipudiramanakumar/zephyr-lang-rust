@@ -42,7 +42,6 @@ static SERVER: StaticCell<Server<'static>> = StaticCell::new();
 static RESOURCES: StaticCell<
     HostResources<Controller, DefaultPacketPool, CONNECTIONS_MAX, L2CAP_CHANNELS_MAX>,
 > = StaticCell::new();
-static ADVERTISING_GATE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 static TX_START: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 zephyr::kobj_define! {
@@ -50,8 +49,6 @@ zephyr::kobj_define! {
     static HCI_RX_STACK: ThreadStack<HCI_RX_THREAD_STACK_SIZE>;
     static EXECUTOR_THREAD: StaticThread;
     static EXECUTOR_STACK: ThreadStack<EXECUTOR_THREAD_STACK_SIZE>;
-    static ADVERTISING_GATE_THREAD: StaticThread;
-    static ADVERTISING_GATE_STACK: ThreadStack<1024>;
 }
 
 #[no_mangle]
@@ -89,11 +86,6 @@ unsafe extern "C" fn hci_rx_thread(_: *mut c_void, _: *mut c_void, _: *mut c_voi
 unsafe extern "C" fn executor_thread(_: *mut c_void, _: *mut c_void, _: *mut c_void) {
     let executor = EXECUTOR.init(Executor::new());
     executor.run(|spawner| spawner.spawn(main()).unwrap())
-}
-
-unsafe extern "C" fn advertising_gate_thread(_: *mut c_void, _: *mut c_void, _: *mut c_void) {
-    zephyr::time::sleep(zephyr::time::Duration::millis(1_000));
-    ADVERTISING_GATE.signal(());
 }
 
 #[embassy_executor::task]
@@ -178,27 +170,10 @@ async fn main() {
     );
     zephyr::printkln!("rust trouble: GATT server initialized");
 
-    let mut gate_thread = ADVERTISING_GATE_THREAD
-        .init_once(ADVERTISING_GATE_STACK.init_once(()).unwrap())
-        .unwrap();
-    gate_thread.set_priority(6);
-    // SAFETY: the fixed gate thread only signals the static advertising gate.
-    unsafe {
-        gate_thread.simple_spawn(
-            Some(advertising_gate_thread),
-            core::ptr::null_mut(),
-            core::ptr::null_mut(),
-            core::ptr::null_mut(),
-        );
-    }
-
     zephyr::printkln!("rust trouble: starting host and peripheral tasks");
     join(host_task(runner), async {
-        // `Peripheral::advertise()` can reserve an HCI command slot before the
-        // control runner initializes the host. Keep it out of the startup
-        // sequence until the EFR32 controller has completed that work.
-        ADVERTISING_GATE.wait().await;
-        zephyr::printkln!("rust trouble: advertising task released");
+        stack.wait_ready().await;
+        zephyr::printkln!("rust trouble: host startup complete");
         loop {
             match advertise(&mut peripheral, server).await {
                 Ok(connection) => {
@@ -233,7 +208,10 @@ async fn probe_external_controller_reset(transport: &'static HciRawTransport) ->
             false
         }
         Either::First(Err(error)) => {
-            zephyr::printkln!("rust trouble: ExternalController receiver failed: {:?}", error);
+            zephyr::printkln!(
+                "rust trouble: ExternalController receiver failed: {:?}",
+                error
+            );
             false
         }
         Either::Second(Ok(())) => {
@@ -250,7 +228,8 @@ async fn probe_external_controller_reset(transport: &'static HciRawTransport) ->
 async fn host_task(runner: Runner<'_, Controller, DefaultPacketPool>) {
     zephyr::printkln!("rust trouble: split host runners started");
     let (mut rx, mut control, tx) = runner.split();
-    let (rx_result, control_result, tx_result) = join3(rx.run(), control.run(), delayed_tx(tx)).await;
+    let (rx_result, control_result, tx_result) =
+        join3(rx.run(), control.run(), delayed_tx(tx)).await;
     zephyr::printkln!("rust trouble: RX runner exited: {:?}", rx_result);
     zephyr::printkln!("rust trouble: control runner exited: {:?}", control_result);
     zephyr::printkln!("rust trouble: TX runner exited: {:?}", tx_result);
