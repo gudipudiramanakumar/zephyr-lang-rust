@@ -1,10 +1,15 @@
 // Copyright (c) 2026
 // SPDX-License-Identifier: Apache-2.0
 
-//! Blocking [`bt_hci`] transport support over Zephyr's HCI RAW channel.
+//! [`bt_hci`] transport support over Zephyr's HCI RAW channel.
 //!
 //! HCI RAW mode transfers ownership of the selected controller from Zephyr's
 //! Bluetooth host to the caller.
+//!
+//! The `bt-hci-async` feature additionally implements [`bt_hci::transport::Transport`]
+//! so a Rust Bluetooth host can drive the controller from an async executor.
+//! See [`HciRawTransport::run_enabled_rx_blocking`] for how controller packets
+//! reach that transport.
 
 use core::cell::UnsafeCell;
 use core::ffi::c_void;
@@ -16,6 +21,14 @@ use bt_hci::controller::blocking::TryError;
 use bt_hci::transport::blocking::Transport;
 use bt_hci::{ControllerToHostPacket, FromHciBytes, HostToControllerPacket, PacketKind};
 use embedded_io::{ErrorKind, ErrorType};
+
+#[cfg(feature = "bt-hci-async")]
+use bt_hci::cmd::controller_baseband::Reset;
+#[cfg(feature = "bt-hci-async")]
+use embassy_sync_08::{
+    blocking_mutex::raw::CriticalSectionRawMutex,
+    channel::{Channel, TrySendError},
+};
 
 use crate::raw;
 use crate::sync::atomic::{AtomicBool, Ordering};
@@ -46,6 +59,12 @@ impl fmt::Display for Error {
 }
 
 impl core::error::Error for Error {}
+
+impl From<bt_hci::FromHciBytesError> for Error {
+    fn from(error: bt_hci::FromHciBytesError) -> Self {
+        Self::Decode(error)
+    }
+}
 
 impl embedded_io::Error for Error {
     fn kind(&self) -> ErrorKind {
@@ -89,7 +108,22 @@ static RAW_FIFO: RawFifo = RawFifo::new();
 static RAW_ENABLED: AtomicBool = AtomicBool::new(false);
 static TRANSPORT: HciRawTransport = HciRawTransport { _private: () };
 
-/// Process-wide blocking transport over Zephyr's HCI RAW channel.
+/// Number of controller packets that may be queued for the async transport
+/// while its consumer is busy.
+#[cfg(feature = "bt-hci-async")]
+const RX_QUEUE_DEPTH: usize = 8;
+
+#[cfg(feature = "bt-hci-async")]
+static RX_PACKETS: Channel<CriticalSectionRawMutex, RawPacket, RX_QUEUE_DEPTH> = Channel::new();
+
+#[cfg(feature = "bt-hci-async")]
+#[derive(Clone, Copy)]
+struct RawPacket {
+    bytes: [u8; MAX_PACKET_SIZE],
+    len: usize,
+}
+
+/// Process-wide transport over Zephyr's HCI RAW channel.
 pub struct HciRawTransport {
     _private: (),
 }
@@ -127,11 +161,78 @@ impl HciRawTransport {
         }
     }
 
+    /// Reset the controller and consume its response synchronously.
+    ///
+    /// Zephyr hands the controller over as soon as [`Self::enable`] returns,
+    /// but a controller may still be completing its own startup, and some
+    /// controllers require the response to that first command to be read back
+    /// before any other packet is queued. Calling this before starting the
+    /// async receiver satisfies that contract; a Rust host may then issue its
+    /// own mandatory reset as usual.
+    #[cfg(feature = "bt-hci-async")]
+    pub fn reset_for_external_host(&self) -> Result<(), Error> {
+        match <Self as Transport>::write(self, &Reset::new()) {
+            Ok(()) => {}
+            Err(TryError::Busy) => return Err(Error::Zephyr(raw::EAGAIN)),
+            Err(TryError::Error(error)) => return Err(error),
+        }
+
+        let mut response = [0u8; MAX_PACKET_SIZE];
+        match <Self as Transport>::read(self, &mut response) {
+            Ok(_) => Ok(()),
+            Err(TryError::Busy) => Err(Error::Zephyr(raw::EAGAIN)),
+            Err(TryError::Error(error)) => Err(error),
+        }
+    }
+
+    /// Forward controller packets from Zephyr's RAW queue to the async
+    /// transport, for the lifetime of the application.
+    ///
+    /// Zephyr's HCI RAW queue can only be waited on by blocking a thread, so
+    /// this adapter must run on its own Zephyr thread rather than on an async
+    /// executor. Give that thread a lower priority than the executor running
+    /// the Bluetooth host: when the queue below is full, this loop yields until
+    /// the host has consumed a packet, so no controller packet is dropped.
+    ///
+    /// Packets larger than [`MAX_PACKET_SIZE`] are discarded, which the HCI
+    /// buffer sizes configured for the application should make impossible.
+    ///
+    /// Call this only after [`Self::enable`], and only once.
+    #[cfg(feature = "bt-hci-async")]
+    pub fn run_enabled_rx_blocking() -> ! {
+        loop {
+            let mut packet = RawPacket {
+                bytes: [0; MAX_PACKET_SIZE],
+                len: 0,
+            };
+            match TRANSPORT.recv_bytes(&mut packet.bytes, K_FOREVER) {
+                Ok(len) => packet.len = len,
+                Err(_) => {
+                    // SAFETY: this runs on a dedicated preemptible Zephyr
+                    // thread, never in an interrupt or with a lock held.
+                    unsafe { raw::k_yield() };
+                    continue;
+                }
+            }
+
+            while let Err(TrySendError::Full(unsent)) = RX_PACKETS.try_send(packet) {
+                packet = unsent;
+                // SAFETY: as above.
+                unsafe { raw::k_yield() };
+            }
+        }
+    }
+
     fn recv<'a>(
         &self,
         rx: &'a mut [u8],
         timeout: raw::k_timeout_t,
     ) -> Result<ControllerToHostPacket<'a>, Error> {
+        let len = self.recv_bytes(rx, timeout)?;
+        ControllerToHostPacket::from_hci_bytes_complete(&rx[..len]).map_err(Error::Decode)
+    }
+
+    fn recv_bytes(&self, rx: &mut [u8], timeout: raw::k_timeout_t) -> Result<usize, Error> {
         // SAFETY: enable() initializes the FIFO before this transport is
         // exposed. The returned net_buf is released below.
         let buffer =
@@ -152,7 +253,7 @@ impl HciRawTransport {
 
         rx[..data.len()].copy_from_slice(data);
         unsafe { raw::net_buf_unref(buffer) };
-        ControllerToHostPacket::from_hci_bytes_complete(&rx[..data.len()]).map_err(Error::Decode)
+        Ok(data.len())
     }
 }
 
@@ -201,6 +302,43 @@ impl Transport for HciRawTransport {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(feature = "bt-hci-async")]
+impl bt_hci::transport::Transport for HciRawTransport {
+    async fn read<'a>(&self, rx: &'a mut [u8]) -> Result<ControllerToHostPacket<'a>, Self::Error> {
+        let packet = RX_PACKETS.receive().await;
+        if packet.len > rx.len() {
+            return Err(Error::BufferTooSmall);
+        }
+        rx[..packet.len].copy_from_slice(&packet.bytes[..packet.len]);
+        ControllerToHostPacket::from_hci_bytes_complete(&rx[..packet.len]).map_err(Error::Decode)
+    }
+
+    async fn write<T: HostToControllerPacket>(&self, value: &T) -> Result<(), Self::Error> {
+        <Self as Transport>::write(self, value).map_err(|error| match error {
+            TryError::Busy => Error::Zephyr(raw::EAGAIN),
+            TryError::Error(error) => error,
+        })
+    }
+}
+
+#[cfg(feature = "bt-hci-async")]
+impl ErrorType for &HciRawTransport {
+    type Error = Error;
+}
+
+// bt_hci::controller::ExternalController takes its transport by value, so the
+// shared process-wide transport is used through a reference.
+#[cfg(feature = "bt-hci-async")]
+impl bt_hci::transport::Transport for &HciRawTransport {
+    async fn read<'a>(&self, rx: &'a mut [u8]) -> Result<ControllerToHostPacket<'a>, Self::Error> {
+        <HciRawTransport as bt_hci::transport::Transport>::read(*self, rx).await
+    }
+
+    async fn write<T: HostToControllerPacket>(&self, value: &T) -> Result<(), Self::Error> {
+        <HciRawTransport as bt_hci::transport::Transport>::write(*self, value).await
     }
 }
 
