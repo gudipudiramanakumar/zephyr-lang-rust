@@ -27,6 +27,9 @@ log = "0.4.22"
 arrayvec = { version = "0.7.6", default-features = false }
 bt-hci = { version = "0.9", optional = true }
 embedded-io = { version = "0.7.1", optional = true }
+# bt-hci and trouble-host use embassy-sync 0.8, while the async driver support
+# still uses 0.6, so both are needed under distinct names.
+embassy-sync-08 = { package = "embassy-sync", version = "0.8", optional = true }
 
 [dependencies.fugit]
 version = "0.3.7"
@@ -97,4 +100,12 @@ async-drivers = [
 bt-hci = [
   "dep:bt-hci",
   "dep:embedded-io",
+]
+
+# Also provide the async bt-hci transport, for Rust Bluetooth hosts such as
+# trouble-host. Zephyr's HCI RAW receive queue is blocking, so this adds a
+# forwarder that is meant to run on a dedicated Zephyr thread.
+bt-hci-async = [
+  "bt-hci",
+  "dep:embassy-sync-08",
 ]
