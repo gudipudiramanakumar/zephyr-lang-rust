@@ -1,0 +1,12 @@
+sample:
+  description: trouble-host BLE peripheral over Zephyr HCI RAW, written in Rust
+  name: rust trouble peripheral
+common:
+  build_only: true
+  tags: rust bluetooth hci trouble
+  filter: CONFIG_RUST_SUPPORTED and CONFIG_BT
+  platform_allow:
+    - nrf52840dk/nrf52840
+tests:
+  sample.rust.trouble_peripheral:
+    tags: bluetooth
